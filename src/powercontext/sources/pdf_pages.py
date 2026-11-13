@@ -199,7 +199,10 @@ def _pdf_query(question: str) -> dict[str, float]:
         (r"\bebitda\b|\bd\s*&\s*a\b", "earnings operating income depreciation amortization"),
         (r"income statement|\bp\s*&\s*l\b", "consolidated statements income earnings operations"),
         (r"cash flow", "consolidated statements cash flows operating investing financing"),
-        (r"\blegal\b|litigation|lawsuit", "legal proceedings litigation contingencies claims"),
+        (
+            r"\blegal\b|litigation|lawsuit",
+            "legal proceedings litigation contingencies claims lawsuits investigations regulatory",
+        ),
         (r"geograph|\bcountries\b|\bregions\b", "geographic international countries regions operations segments"),
         (r"\brevenue\b|\brevenues\b", "revenue revenues net sales"),
         (r"\bprofit\b", "profit income earnings"),
@@ -213,39 +216,43 @@ def _pdf_query(question: str) -> dict[str, float]:
 
 
 def _pdf_facet_rankings(
-    question: str, headings: list[str], score: Callable[[int, dict[str, float]], float]
+    question: str, page_lines: list[list[str]], score: Callable[[int, dict[str, float]], float]
 ) -> list[list[int]]:
     facets: list[tuple[str, str]] = []
     if re.search(r"ebitda|income|profit|revenue|sales|earnings|margin", question, re.IGNORECASE):
         facets.append((
             "consolidated statement income earnings operating revenue sales",
-            r"(?:consolidated\s+)?statements?\s+of\s+(?:income|earnings|operations)",
+            r"(?:consolidated\s+)?statements?\s+of\s+(?:income|earnings|operations|profit and loss)"
+            r"(?:\s*\(continued\))?",
         ))
     if re.search(r"ebitda|cash\s*flow|capex|capital expenditure|depreciation|amortization", question, re.IGNORECASE):
         facets.append((
             "cash flows operating depreciation amortization capital expenditures purchases property plant equipment",
-            r"(?:consolidated\s+)?statements?\s+of\s+cash\s*flows",
+            r"(?:consolidated\s+)?statements?\s+of\s+cash\s*flows?(?:\s*\(continued\))?",
         ))
     if re.search(r"balance sheet|assets|liabilities|working capital|\bdebt\b|borrowings", question, re.IGNORECASE):
         facets.append((
             "consolidated balance sheets assets liabilities debt equity",
-            r"(?:consolidated\s+)?balance\s+sheets?|statements?\s+of\s+financial\s+position",
+            r"(?:consolidated\s+)?(?:balance\s+sheets?|statements?\s+of\s+financial\s+position)",
         ))
     if re.search(r"geograph|countries|regions|operates|segments", question, re.IGNORECASE):
         facets.append((
             "geographic geographical business reportable segments divisions international countries regions",
-            r"(?:our\s+)?(?:business|divisions)|geograph|reportable\s+segments|segment\s+(?:information|results)",
+            r"(?:item\s+1\.\s*)?(?:our\s+)?(?:business|divisions)|"
+            r"geograph(?:ic|ical)\s+(?:areas|information)|reportable\s+segments|segment\s+(?:information|results)",
         ))
     if re.search(r"legal|litigation|lawsuit|proceedings", question, re.IGNORECASE):
         facets.append((
-            "legal proceedings litigation lawsuits contingencies matters claims",
-            r"legal\s+(?:proceedings|matters)|commitments\s+and\s+contingencies|litigation",
+            "legal proceedings litigation lawsuits contingencies matters claims investigations regulatory",
+            r"(?:item\s+3\.\s*)?legal\s+(?:proceedings|matters)|commitments\s+and\s+contingencies|litigation",
         ))
     rankings = []
     for query, heading in facets:
         terms = dict.fromkeys(_pdf_terms(query), 1.0)
+        heading_pattern = re.compile(heading, re.IGNORECASE)
         scores = [
-            score(index, terms) * (4.0 if re.search(heading, text) else 1.0) for index, text in enumerate(headings)
+            score(index, terms) * (4.0 if any(heading_pattern.fullmatch(line.rstrip(".:")) for line in lines) else 1.0)
+            for index, lines in enumerate(page_lines)
         ]
         rankings.append(
             sorted(
@@ -327,6 +334,6 @@ async def search_pdf_pages(memory, question: str, limit: int = 10) -> tuple[Memo
         (index for index, value in enumerate(primary_scores) if value > 0),
         key=lambda index: (-primary_scores[index], index),
     )
-    headings = [re.sub(r"\s+", " ", body[:1200]).casefold()[:600] for _, _, body in bodies]
-    order = _pdf_fuse(primary, _pdf_facet_rankings(question, headings, score))
+    page_lines = [[" ".join(line.split()) for line in body.splitlines() if line.strip()] for _, _, body in bodies]
+    order = _pdf_fuse(primary, _pdf_facet_rankings(question, page_lines, score))
     return tuple(page.entries[index].citation for index in order[:limit])
