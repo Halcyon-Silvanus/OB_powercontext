@@ -78,11 +78,11 @@ def canonical_json(value: object) -> bytes:
     return rfc8785.dumps(_validated_json(value))
 
 
-def normalize_text(value: str) -> str:
+def normalize_text(value: str, *, pdf_page: bool = False) -> str:
     """Normalize and validate one durable entry body."""
 
     normalized = _normalize_non_empty_string(value, "memory entry text")
-    if len(normalized.encode("utf-8")) > 8192:
+    if not pdf_page and len(normalized.encode("utf-8")) > 8192:
         raise _CanonicalValueError("text-too-long")
     return normalized
 
@@ -158,10 +158,12 @@ def entry_content_bytes(
 ) -> bytes:
     """Return canonical content bytes for an immutable entry version."""
 
+    sources = normalize_refs(source_refs)
+    pdf_page = len(sources) == 1 and isinstance(sources[0], dict) and sources[0].get("source_type") == "pdf-page"
     return canonical_json({
         "kind": normalize_kind(kind),
-        "text": normalize_text(text),
-        "source_refs": normalize_refs(source_refs),
+        "text": normalize_text(text, pdf_page=pdf_page),
+        "source_refs": sources,
         "artifact_refs": normalize_refs(artifact_refs),
     })
 
